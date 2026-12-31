@@ -1,0 +1,97 @@
+namespace aerial
+
+// EPSG:3857 center and half-width. Correct the local area scale
+// for the WGS84 ellipsoid, so the ground footprint is about 10 mi².
+fn extent(lat: f64, lon: f64) -> (f64, f64, f64) {
+    let rad = 0.017453292519943295
+    let phi = lat * rad
+    let x = 6378137.0 * lon * rad
+    let y = 6378137.0 * std.f64.ln(std.f64.tan(0.7853981633974483 + phi / 2.0))
+    let e2 = 0.00669437999014
+    let s = std.f64.sin(phi)
+    let scale = (1.0 - e2 * s * s) / (std.f64.cos(phi) * std.f64.sqrt(1.0 - e2))
+    (x, y, 804.672 * std.f64.sqrt(10.0) * scale)
+}
+
+fn decimal(n: f64) -> str {
+    let t = ""
+    std.text.push_f64_trimmed(mut t, n, 9)
+    t
+}
+
+fn is_map(d: [u8]) -> bool {
+    if d.len() < 45 { return false }
+    let sig: [u8; 8] = [137,80,78,71,13,10,26,10]
+    for i in 0..8 {
+        if d[i] != sig[i] { return false }
+    }
+    for i in 0..2 {
+        let p = 16 + i * 4
+        if d[p] != 0 || d[p+1] != 0 || d[p+2] != 8 || d[p+3] != 0 { return false }
+    }
+    let end = d.len() - 8
+    d[end] == 73 && d[end+1] == 69 && d[end+2] == 78 && d[end+3] == 68
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("USGS aerial map | 10 square miles\nLatitude, longitude (example 45.23, -122.76): ")?
+    let buf = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Stdio.read_in(mut buf)? == 0 || buf.len() > 256 { break }
+        if buf.view_of().find_byte(0, buf.len(), 10) < buf.len() { break }
+        continue
+    }
+    let input = std.text.from_utf8_lossy(buf)
+    let pair = std.text.split_once(input, ",") catch {
+        _ => { std.sys.Stdio.eprintln("Enter two decimal numbers separated by a comma."); return 2 }
+    }
+    let lat = std.num.parse_f64(std.text.trim(pair.before)) catch {
+        _ => { std.sys.Stdio.eprintln("Invalid latitude."); return 2 }
+    }
+    let lon = std.num.parse_f64(std.text.trim(pair.after)) catch {
+        _ => { std.sys.Stdio.eprintln("Invalid longitude."); return 2 }
+    }
+    if !(lat >= -85.0 && lat <= 85.0 && lon >= -180.0 && lon <= 180.0) {
+        std.sys.Stdio.eprintln("Use latitude -85 to 85 and longitude -180 to 180.")
+        return 2
+    }
+    let (x,y,h) = extent(lat,lon)
+    if x-h < -20037508.34 || x+h > 20037508.34 {
+        std.sys.Stdio.eprintln("This area crosses the date line. Choose a different center.")
+        return 2
+    }
+    let url = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export"
+    url.push("?bbox=${decimal(x-h)},${decimal(y-h)},${decimal(x+h)},${decimal(y+h)}")
+    url.push("&bboxSR=3857&imageSR=3857&size=2048,2048&format=png24&f=image")
+    std.sys.Stdio.write_out("Downloading USGS imagery... Detailed coverage varies outside the contiguous US.\n")?
+    let cmd = std.sys.command("curl")
+    for arg in ["-q","-fsS","--max-time","90","--retry","1","--proto","=https"] {
+        cmd.args.push(arg.clone())
+    }
+    cmd.args.push(url)
+    let result = std.sys.run_bytes(cmd, 20000000) catch {
+        _ => { std.sys.Stdio.eprintln("Could not launch curl. Check that curl is on PATH."); return 1 }
+    }
+    if result.status != (std.sys.Exit.Code { code: 0 }) || result.truncated || !is_map(result.stdout) {
+        std.sys.Stdio.eprintln("No complete map received. Check connectivity or try another location.")
+        std.sys.Stdio.eprintln(std.text.from_utf8_lossy(result.stderr))
+        return 1
+    }
+    // The world file locates the center of the upper-left pixel.
+    let step = h / 1024.0
+    let world = "${decimal(step)}\n0\n0\n-${decimal(step)}\n${decimal(x-h+step/2.0)}\n${decimal(y+h-step/2.0)}\n"
+    std.sys.Fs.write_atomic("aerial.png",result.stdout)?
+    std.sys.Fs.write_atomic("aerial.pgw",world)?
+    std.sys.Stdio.write_out("Saved aerial.png and aerial.pgw (EPSG:3857). Source: USGS The National Map.\n")?
+    0
+}
+
+test "area scale at the equator" {
+    let (x,y,h) = extent(0.0,0.0)
+    assert x == 0.0 && y > -0.001 && y < 0.001
+    assert h > 2553.0 && h < 2554.0
+}
+
+test "reject an error page" {
+    assert !is_map("<html>Service unavailable</html>")
+}
