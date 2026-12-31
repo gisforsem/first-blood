@@ -1,0 +1,5 @@
+Package {
+    name: "quake"
+    version: "0.1.0"
+    entry: "quake.main"
+}

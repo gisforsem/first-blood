@@ -1,0 +1,197 @@
+namespace quake
+
+// Days are UTC calendar days. Each request covers at most one year.
+fn date_at(day: i64) -> str {
+    let stamp = std.time.Timestamp { ns: day * 86400000000000 }
+    std.time.format_date(std.time.utc(stamp).date)
+}
+
+fn prompt() -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Worldwide earthquakes | M4.5+ | USGS\nHow many completed UTC days? [365]: ")?
+    let b = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut b)?
+    let s = std.text.trim(std.text.from_utf8_lossy(b))
+    if s == "" { return 365 }
+    std.num.parse_u64(s) catch { _ => 0 }
+}
+
+struct Event {
+    lat: f64,
+    lon: f64,
+    depth: f64,
+    mag: f64,
+}
+
+fn parse(row: str) -> Option<Event> {
+    // Place descriptions can contain commas. Only the first five fields matter.
+    let f = std.text.splitn(row, ",", 6)
+    if f.len() < 6 { return Option.None }
+    let lat = std.num.parse_f64(f[1]) catch { _ => return Option.None }
+    let lon = std.num.parse_f64(f[2]) catch { _ => return Option.None }
+    let depth = std.num.parse_f64(f[3]) catch { _ => return Option.None }
+    let mag = std.num.parse_f64(f[4]) catch { _ => return Option.None }
+    if !(lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0 && mag >= 4.5) {
+        return Option.None
+    }
+    Option.Some(Event { lat, lon, depth, mag })
+}
+
+fn fetch(start: str, end: str, mut events: Vec<Event>) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let url = "https://earthquake.usgs.gov/fdsnws/event/1/query?format=csv"
+    url.push("&starttime=$start&endtime=${end}T23:59:59.999&minmagnitude=4.5&eventtype=earthquake&orderby=magnitude-asc&nodata=404")
+    let cmd = std.sys.command("curl")
+    for arg in ["-q", "-fsS", "--max-time", "90", "--retry", "2", "--proto", "=https"] {
+        cmd.args.push(arg.clone())
+    }
+    cmd.args.push(url)
+    std.sys.Stdio.write_out("Fetching $start through $end ...\n")?
+    let response = std.sys.run_bytes(cmd, 16000000)?
+    if response.status != (std.sys.Exit.Code { code: 0 }) || response.truncated {
+        std.sys.Stdio.eprintln(std.text.from_utf8_lossy(response.stderr))
+        return false
+    }
+    let csv = std.text.from_utf8_lossy(response.stdout)
+    if !csv.starts_with("time,latitude,longitude,depth,mag,") { return false }
+    let lines = csv.lines()
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        match parse(lines[i]) {
+            .Some(e) => events.push(e),
+            .None => { std.sys.Stdio.eprintln("Unexpected USGS data row $i."); return false }
+        }
+    }
+    true
+}
+
+fn blend(mut canvas: Vec<u8>, pos: u64, color: [u64; 3], alpha: u64) {
+    for j in 0..3 {
+        let old = canvas[pos+j].to_u64()
+        canvas[pos+j] = ((old * (255-alpha) + color[j]*alpha) / 255).to_u8()
+    }
+}
+
+// Map origin at 30 degrees west. Wrap markers at the longitudinal seam.
+fn marker(mut canvas: Vec<u8>, e: Event, r: i64) {
+    let x = ((e.lon+390.0)*2400.0/360.0+0.5).to_i64() % 2400
+    let y = ((90.0-e.lat)*1200.0/180.0+0.5).to_i64()+150
+    let ink: [u64; 3] = if e.depth < 70.0 { [255,160,82] } else if e.depth < 300.0 { [237,120,202] } else { [104,220,255] }
+    let pad = r+4
+    for v in 0..(2*pad+1).to_u64() {
+        let dy = v.to_i64()-pad
+        let py = y+dy
+        if py < 150 || py >= 1350 { continue }
+        for u in 0..(2*pad+1).to_u64() {
+            let dx = u.to_i64()-pad
+            let d = dx*dx+dy*dy
+            let px = (2400+x+dx)%2400
+            let p = ((py*2400+px)*3).to_u64()
+            if d <= r*r {
+                blend(mut canvas,p,ink,if r == 3 { 178 } else { 233 })
+            } else if r >= 8 && d <= (r+2)*(r+2) {
+                blend(mut canvas,p,[7,20,35],225)
+            } else if d <= pad*pad {
+                blend(mut canvas,p,ink,24)
+            }
+        }
+    }
+}
+
+fn caption(mut canvas: Vec<u8>, font: [u8], x: u64, y: u64, s: str) {
+    for i in 0..s.len() {
+        let c = s.byte(i).to_u64()
+        if c == 32 { continue }
+        let k = if c == 45 { 10 } else if c == 47 { 11 } else { c-48 }
+        for v in 0..54 {
+            for u in 0..36 {
+                let a = font[v*432+k*36+u].to_u64()
+                if a > 0 { blend(mut canvas,((y+v)*2400+x+i*30+u)*3,[242,248,249],a) }
+            }
+        }
+    }
+}
+fn chunk(mut png: std.bytes.Bytes, tag: str, data: [u8]) {
+    png.push_u32_be(data.len().to_u32())
+    png.push_str(tag)
+    png.push_bytes(data)
+    png.push_u32_be(std.hash.crc32_from(std.hash.crc32(tag), data))
+}
+
+fn save(canvas: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rows = std.bytes.Bytes.with_capacity(10801500)
+    for row in 0..1500 {
+        rows.push_byte(0)
+        rows.push_bytes(canvas[row*7200..(row+1)*7200])
+    }
+    let png = std.bytes.Bytes.new()
+    png.push_u64_be(0x89504e470d0a1a0a)
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be(2400)
+    header.push_u32_be(1500)
+    header.push_byte(8)
+    header.push_byte(2)
+    header.push_u24_be(0)
+    chunk(mut png, "IHDR", header)
+    chunk(mut png, "IDAT", std.compress.deflate.deflate_zlib(rows))
+    chunk(mut png, "IEND", "")
+    std.sys.Fs.write_atomic("earthquakes.png", png)?
+}
+
+fn radius(m: f64) -> i64 {
+    if m >= 8.0 { return 19 }
+    if m >= 7.0 { return 13 }
+    if m >= 6.0 { return 8 }
+    if m >= 5.0 { return 5 }
+    3
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let days = prompt()?
+    if days < 1 || days > 3650 {
+        std.sys.Stdio.eprintln("Enter a whole number from 1 to 3650, or press Return for 365.")
+        return 2
+    }
+    let today = std.sys.Clock.wall().ns / 86400000000000
+    let first = today-days.to_i64()
+    let start = date_at(first)
+    let end = date_at(today-1)
+    let canvas = std.sys.Fs.read("world.rgb")?
+    let font = std.sys.Fs.read("digits.gray")?
+    if canvas.len() != 10800000 || font.len() != 23328 {
+        std.sys.Stdio.eprintln("Map or font asset is damaged.")
+        return 1
+    }
+    let events = Vec.new<Event>()
+    for i in 0..((days+364)/365) {
+        let a = first+i.to_i64()*365
+        let b = if a+365 < today { a+364 } else { today-1 }
+        if !fetch(date_at(a),date_at(b),mut events)? {
+            std.sys.Stdio.eprintln("Could not retrieve a complete catalog. Check curl, network or date range. Map unchanged.")
+            return 1
+        }
+    }
+    let total = events.len()
+    std.sys.Stdio.write_out("Plotting $total earthquakes ...\n")?
+    for r in [3i64,5,8,13,19] {
+        for e in events {
+            if radius(e.mag) == r { marker(mut canvas,e,r) }
+        }
+    }
+    caption(mut canvas,font,1550,23,"$start / $end")
+    caption(mut canvas,font,1690-30*"$total".len(),79,"$total")
+    caption(mut canvas,font,2340-30*"$days".len(),79,"$days")
+    save(canvas)?
+    std.sys.Stdio.write_out("Saved earthquakes.png (2400 x 1500).\n")?
+    0
+}
+
+test "dates including leap day" {
+    assert date_at(0) == "1970-01-01"
+    assert date_at(19782) == "2024-02-29"
+}
+
+test "magnitudes and malformed data" {
+    assert radius(4.9) == 3
+    assert radius(7.0) == 13
+    assert parse("t,0,0,100,5.5,mb") is .Some
+    assert parse("t,999,0,5,5.5,mb") is .None
+}
