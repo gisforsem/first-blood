@@ -1,0 +1,9 @@
+rank,lat,lon,index_0_100,surface,unit,drainage_km2,channel_grade_pct,routed_Au_proxy,panning_permission
+1,32.928119,-107.55774,82.4,BLM,Lower Santa Fe Group,16.12,0.0,0.886,UNVERIFIED
+2,32.951403,-107.572179,76.3,BLM,Lower Santa Fe Group,0.35,0.0,0.966,UNVERIFIED
+3,32.928932,-107.508723,72.5,BLM,Upper Santa Fe Group,1.99,0.67,0.797,UNVERIFIED
+4,32.940282,-107.557229,70.2,BLM,Tertiary-Cretaceous andesitic to dacitic lavas and pyroclastic breccias,0.7,0.89,0.963,UNVERIFIED
+5,32.924654,-107.495912,69.8,BLM,Upper Santa Fe Group,5.75,0.0,0.638,UNVERIFIED
+6,32.916931,-107.49204,68.0,BLM,Upper Santa Fe Group,6.83,0.0,0.581,UNVERIFIED
+7,32.939147,-107.46943,67.8,BLM,Upper Santa Fe Group,4.69,0.0,0.72,UNVERIFIED
+8,32.919076,-107.529736,66.9,BLM,"Silurian through Cambrian rocks, undivided",72.03,0.0,0.892,UNVERIFIED

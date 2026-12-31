@@ -1,0 +1,160 @@
+namespace placer
+
+// Packed, row-major f64 bands. 0 DEM, 1 host, 2 gravel, 3 Au proximity,
+// 4 structure, 5 filled elevation, 6 receiver, 7 flood order, 8 heap,
+// 9 contributing cells, 10 source, 11 slope, 12 score, 13 incoming slope,
+// 14 routed Au evidence. The host zeroes scratch bands before calling.
+fn hi(a: f64,b: f64) -> f64 { if a > b { a } else { b } }
+fn unit(a: f64) -> f64 { if a > 1.0 { 1.0 } else { hi(a,0.0) } }
+
+fn push(mut a: [f64], n: u64, size: u64, cell: u64) {
+    let j = size
+    loop {
+        if j == 0 { break }
+        let p = (j-1)/2
+        let other = a[8*n+p].to_u64()
+        if a[5*n+other] <= a[5*n+cell] { break }
+        a[8*n+j] = other.to_f64()
+        j = p
+        continue
+    }
+    a[8*n+j] = cell.to_f64()
+}
+
+fn pop(mut a: [f64], n: u64, remaining: u64) -> u64 {
+    let root = a[8*n].to_u64()
+    let last = a[8*n+remaining].to_u64()
+    let j = 0u64
+    loop {
+        let k = j*2+1
+        if k >= remaining { break }
+        if k+1 < remaining && a[5*n+a[8*n+k+1].to_u64()] < a[5*n+a[8*n+k].to_u64()] { k += 1 }
+        let other = a[8*n+k].to_u64()
+        if a[5*n+last] <= a[5*n+other] { break }
+        a[8*n+j] = other.to_f64()
+        j = k
+        continue
+    }
+    a[8*n+j] = last.to_f64()
+    root
+}
+
+fn border(i: u64,m: u64) -> bool {
+    i < m || i >= m*(m-1) || i%m == 0 || i%m == m-1
+}
+
+@export("analyze")
+pub fn analyze(mut a: [f64],m: u64,dx: f64) -> u64 {
+    if m < 3 || m > 3000 || dx <= 0.0 { return 0 }
+    let n = m*m
+    if a.len() != 15*n { return 0 }
+    let size = 0u64
+    for i in 0..n {
+        a[6*n+i] = -1.0
+        a[9*n+i] = 1.0
+        a[14*n+i] = a[3*n+i]
+        a[10*n+i] = 0.65*a[3*n+i]+0.22*a[n+i]+0.13*a[4*n+i]
+        if border(i,m) {
+            a[5*n+i] = a[i]
+            a[6*n+i] = i.to_f64()
+            push(mut a,n,size,i)
+            size += 1
+        }
+    }
+    // Priority flood. Each new cell has a parent already removed from the heap.
+    for t in 0..n {
+        size -= 1
+        let i = pop(mut a,n,size)
+        a[7*n+t] = i.to_f64()
+        let x = i%m
+        let y = i/m
+        for d in 0..9 {
+            if d == 4 { continue }
+            let xx = x+d%3
+            let yy = y+d/3
+            if xx == 0 || xx > m || yy == 0 || yy > m { continue }
+            let j = (yy-1)*m+xx-1
+            if a[6*n+j] >= 0.0 { continue }
+            a[6*n+j] = i.to_f64()
+            a[5*n+j] = hi(a[j],a[5*n+i])
+            push(mut a,n,size,j)
+            size += 1
+        }
+    }
+    // D8 steepest descent. Preserve flood parents on flats to avoid cycles.
+    for i in 0..n {
+        if border(i,m) { continue }
+        let steep = 0.0
+        for d in 0..9 {
+            if d == 4 { continue }
+            let j = i-m-1+(d/3)*m+d%3
+            let length = if d%2 == 0 { dx*1.41421356237 } else { dx }
+            let slope = (a[5*n+i]-a[5*n+j])/length
+            if slope > steep {
+                steep = slope
+                a[6*n+i] = j.to_f64()
+            }
+        }
+        a[11*n+i] = steep
+    }
+    let channels = 0u64
+    for t in 0..n {
+        let i = a[7*n+n-1-t].to_u64()
+        let j = a[6*n+i].to_u64()
+        if j == i { continue }
+        let area = a[9*n+i]*dx*dx
+        let slope = a[11*n+i]
+        let drop = unit((a[13*n+i]-slope)/0.045)
+        if area >= 250000.0 {
+            channels += 1
+            let gentle = unit(1.0-slope/0.09)
+            let size_term = unit(std.f64.ln(area/250000.0)/4.0)
+            let raw = 0.48*a[10*n+i]+0.17*a[2*n+i]+0.13*gentle+0.12*drop+0.10*size_term
+            if a[14*n+i] >= 0.14 && slope <= 0.13 && a[5*n+i]-a[i] < 2.0 {
+                a[12*n+i] = 100.0*raw
+            }
+        }
+        let diag = i%m != j%m && i/m != j/m
+        let decay = std.f64.exp(-dx*(if diag { 1.41421356237 } else { 1.0 })/12000.0)
+        a[9*n+j] += a[9*n+i]
+        a[10*n+j] = hi(a[10*n+j],decay*a[10*n+i])
+        a[14*n+j] = hi(a[14*n+j],decay*a[14*n+i])
+        if area >= 100000.0 { a[13*n+j] = hi(a[13*n+j],slope) }
+    }
+    channels
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("PLACER  /  Latitude, longitude or demo: ")?
+    let buf = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut buf)?
+    let input = std.text.trim(std.text.from_utf8_lossy(buf))
+    let cmd = std.sys.command("bash")
+    cmd.args.push("start.sh")
+    if input == "demo" {
+        cmd.args.push("--demo")
+    } else {
+        let parts = input.split(",")
+        if parts.len() != 2 {
+            std.sys.Stdio.eprintln("Enter a pair such as 32.919151, -107.530491")
+            return 2
+        }
+        for v in parts { cmd.args.push(std.text.trim(v)) }
+    }
+    std.sys.Stdio.write_out("Preparing GIS environment and analysis. First launch can take several minutes.\n")?
+    let r = std.sys.run_bytes(cmd,4000000)?
+    std.sys.Stdio.write_out(r.stdout)?
+    std.sys.Stdio.write_out(r.stderr)?
+    if r.status == (std.sys.Exit.Code { code: 0 }) { 0 } else { 1 }
+}
+
+test "priority flood fills a pit and conserves contributing area" {
+    let a = Vec.filled<f64>(375,0.0)
+    for i in 0..25 { a[i] = 8.0 }
+    a[12] = 0.0
+    let _ = analyze(mut a,5,20.0)
+    assert a[125+12] == 8.0
+    let total = 0.0
+    for i in 0..25 { if border(i,5) { total += a[225+i] } }
+    assert total == 25.0
+}

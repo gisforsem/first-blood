@@ -1,0 +1,30 @@
+{
+  "status": "REVIEW TARGETS",
+  "center": [
+    32.919151,
+    -107.530491
+  ],
+  "epsg": 32613,
+  "area_miles": [
+    10,
+    10
+  ],
+  "records": 108,
+  "channels": 523,
+  "blm_pct": 31.381406249999998,
+  "usfs_pct": 0.0,
+  "claim_pct": 10.61,
+  "highest_index": 84.2414668465015,
+  "targets": 8,
+  "permission": "Unknown. Check surface and mineral ownership, claims, withdrawals, stream rules and legal access.",
+  "sources": {
+    "geology": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/SGMC_featureservice/FeatureServer/0",
+    "records": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Mineral_Resources_Data_System_MRDS_Compact_Version/FeatureServer/0",
+    "faults": "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/SB_5888bf4fe4b05ccb964bab9d_USGS_SGMC_feature/FeatureServer/1",
+    "surface": "https://gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_SMA_Cached_with_PriUnk/MapServer/7",
+    "forest": "https://gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_SMA_Cached_with_PriUnk/MapServer/9",
+    "claims": "https://nlsdbpubgis.blm.gov/arcgishub/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/FeatureServer/0",
+    "elevation": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage",
+    "aerial": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export"
+  }
+}

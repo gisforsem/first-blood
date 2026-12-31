@@ -1,0 +1,6 @@
+Package {
+    name: "placer"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["analyze"] }
+    entry: "placer.main"
+}
