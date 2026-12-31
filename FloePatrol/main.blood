@@ -1,0 +1,115 @@
+namespace drift
+
+// An 11 x 9 floe with a permanent rock border.
+// Cells: 0 snow, 1 rock, 2 ice, 3 penguin, 4 ember, 5 crystal.
+// Byte 99 counts turns until pursuit. Byte 100 holds the pursuit period.
+fn neighbor(i: u64, dir: u64) -> u64 {
+    if dir == 0 { return i-11 }
+    if dir == 1 { return i+1 }
+    if dir == 2 { return i+11 }
+    i-1
+}
+
+fn distance(a: u64, b: u64) -> u64 {
+    if a > b { return a-b }
+    b-a
+}
+
+fn seal(mut b: [u8]) -> u64 {
+    let left = 0u64
+    for i in 12..87 {
+        if b[i] != 4 { continue }
+        let closed = true
+        for d in 0..4 {
+            let c = b[neighbor(i,d)]
+            if c == 0 || c == 3 || c == 4 { closed = false }
+        }
+        if closed { b[i] = 5 } else { left += 1 }
+    }
+    left
+}
+
+// Each ember moves once, nearest accessible direction first.
+// Mark moved embers temporarily so scan direction never grants a second step.
+fn pursue(mut b: [u8], player: u64) -> bool {
+    let caught = false
+    for i in 12..87 {
+        if b[i] != 4 { continue }
+        let best = i
+        let score = 100u64
+        for d in 0..4 {
+            let j = neighbor(i,d)
+            if b[j] == 3 { caught = true }
+            if b[j] != 0 { continue }
+            let cost = distance(j%11,player%11)+distance(j/11,player/11)
+            if cost < score {
+                best = j
+                score = cost
+            }
+        }
+        b[i] = 0
+        b[best] = 6
+    }
+    for i in 12..87 { if b[i] == 6 { b[i] = 4 } }
+    caught
+}
+
+// Direction 0..3 = up, right, down, left. 4 = wait.
+// Result 0 blocked, 1 moved, 2 all sealed, 3 caught.
+@export("step")
+pub fn step(mut b: [u8], dir: u64) -> u64 {
+    if b.len() != 101 || dir > 4 || b[99] == 0 { return 0 }
+    let player = 0u64
+    for i in 0..99 {
+        if (i < 11 || i >= 88 || i%11 == 0 || i%11 == 10) && b[i] != 1 { return 0 }
+        if b[i] == 3 { player = i }
+    }
+    if player == 0 { return 0 }
+    if dir < 4 {
+        let target = neighbor(player,dir)
+        if b[target] == 4 { return 3 }
+        let end = target
+        loop {
+            if b[end] != 2 { break }
+            end = neighbor(end,dir)
+            continue
+        }
+        if b[end] != 0 { return 0 }
+        if end != target { b[end] = 2 }
+        b[player] = 0
+        b[target] = 3
+        player = target
+    }
+    if seal(mut b) == 0 { return 2 }
+    b[99] -= 1
+    if b[99] == 0 {
+        b[99] = b[100]
+        if pursue(mut b,player) { return 3 }
+    }
+    1
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Open Play.html to play Floe Patrol. See README.md to rebuild.\n")?
+}
+
+test "push a chain into a corner trap" {
+    let b = Vec.filled<u8>(101,1)
+    b[12] = 4
+    b[13] = 0
+    b[14] = 2
+    b[15] = 2
+    b[16] = 3
+    b[99] = 2
+    assert step(mut b,3) == 2
+    assert b[12] == 5 && b[13] == 2 && b[15] == 3
+}
+
+test "rock stops chain without spending a turn" {
+    let b = Vec.filled<u8>(101,1)
+    b[13] = 3
+    b[14] = 2
+    b[99] = 2
+    assert step(mut b,1) == 0
+    assert b[99] == 2 && b[13] == 3
+}

@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Floe Patrol</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0,#144864,transparent 55%),radial-gradient(ellipse at 90% 100%,#27224c,transparent 60%),#08172e;color:#ebfaff;min-height:100vh;display:grid;place-items:center;font:16px system-ui,sans-serif}
+main{width:min(94vw,720px,93vh);padding:18px 0}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{font-size:clamp(26px,5vw,46px);margin:0;letter-spacing:-2px;font-weight:1000;font-style:italic;text-shadow:0 4px #266085}h1 span{color:#78f2dd}small{font:bold 12px monospace;letter-spacing:2px;color:#80e9e3}button,select{background:#183651;border:1px solid #386586;border-radius:10px;color:white;padding:10px;font:bold 14px system-ui;cursor:pointer;touch-action:manipulation}button:hover,select:hover{background:#265471}button:active{transform:translateY(2px)}.row{margin:13px 0;font:bold clamp(12px,2vw,16px) monospace}#timer{color:#ffb26a}#board{position:relative}canvas{display:block;width:100%;border-radius:18px;box-shadow:0 6px #0a253e,0 12px 40px #020c1e77;touch-action:none}
+#notice{margin:17px 0 11px;min-height:42px;line-height:1.45;color:#cbeaf6}nav{justify-content:flex-start;flex-wrap:wrap}#hint{margin-left:auto;color:#8ffae8}footer{margin-top:13px;color:#a7c4d7;font-size:13px}#cover{position:absolute;inset:0;background:#081b30bb;border-radius:18px;text-align:center;align-content:center}h2{font-size:32px;margin:0 0 12px}#go{background:#72f3d4;color:#0a2740;padding:12px 24px}#touch{display:none}@media(pointer:coarse),(max-width:600px){#touch{display:flex;gap:8px;margin-top:10px}#touch button{flex:1;font-size:19px}footer{display:none}main{width:94vw}button{font-size:13px}select{max-width:45vw}}
+</style>
+<main><header><div><small>ICEFIELD PUZZLES</small><h1>FLOE <span>PATROL</span></h1></div><select id="stage" aria-label="Choose level"></select></header>
+<div class="row"><span id="traps"></span><span id="timer"></span><span id="moves"></span></div>
+<div id="board"><canvas width="1056" height="864" aria-label="Floe Patrol puzzle board"></canvas><div id="cover" hidden><h2 id="title"></h2><button id="go"></button></div></div>
+<div id="notice" role="status"></div><nav><button id="undo">↶ Undo</button><button id="reset">Restart</button><button id="wait">Wait</button><button id="hint">Hint ✧</button></nav>
+<div id="touch"><button>←</button><button>↑</button><button>↓</button><button>→</button></div>
+<footer>Arrows or WASD to move · Space to wait · Z to undo · R to restart · H for a hint</footer></main>
+<script>
+const levels=LEVELDATA,code='WASMDATA'
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),c=canvas.getContext('2d')
+const names=['First light','Cold snap','The narrows','Twin sparks','Glass bay','Split current','Fire islands','Night crossing','Last lantern','Deep freeze']
+const e=new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(code),ch=>ch.charCodeAt(0)))).exports
+e.__wasm_call_ctors?.()
+const ptr=e.blood_alloc(101,16),b=new Uint8Array(e.memory.buffer,ptr,101)
+let index=0,historyList=[],route='',status=0
+function box(x,y,w,h,r,color){c.fillStyle=color;c.beginPath();c.roundRect(x,y,w,h,r);c.fill()}
+function oval(x,y,w,h,color){c.fillStyle=color;c.beginPath();c.ellipse(x,y,w,h,0,0,7);c.fill()}
+function shape(d,color){c.fillStyle=color;c.fill(new Path2D(d))}
+function tile(v,i){
+const ink='#102440',white='#f5ffff'
+box(0,0,96,96,0,'#85bbd1');box(1,1,94,94,6,i%2?'#c5e6ef':'#d0edf3')
+for(let j=0;j<3;j++) oval(10+(i*31+j*23)%75,10+(i*17+j*31)%72,2,2,'#ffffffaa')
+if(!v)return
+oval(48,78,38,10,'#214f7538')
+if(v===1){
+box(0,0,96,96,0,'#152d49');box(3,4,90,89,13,'#233d5a');box(3,1,90,79,13,'#3b5978')
+shape('M5 51 L28 33 56 49 91 23 91 64 Q91 78 77 78 H17 Q5 78 5 65Z','#324a69')
+shape('M3 20 Q3 2 20 2 H76 Q93 2 93 19 L75 16 64 22 40 15 19 22Z','#86b0c6')
+if(i%4===0)shape('M24 41L39 33 53 43 39 49Z','#496787')
+}
+if(v===2){
+box(5,3,86,88,15,'#177495');box(8,3,80,82,13,'#30b6cf');box(8,2,80,72,13,'#efffff');box(12,7,72,64,10,'#66e0ee')
+shape('M13 38 L45 7 H69 L13 60Z M25 70 L84 14 V24 L39 70Z','#b2f6f9')
+shape('M52 61 L68 45 79 48 79 60 73 66 58 66Z','#48c8df')
+}
+if(v===3){
+oval(32,80,14,7,'#f59d30');oval(64,80,14,7,'#f59d30')
+oval(48,48,32,38,ink);oval(18,58,7,15,ink);oval(78,58,7,15,ink)
+oval(48,62,23,19,white);oval(36,38,15,17,white);oval(60,38,15,17,white)
+oval(37,36,4,6,ink);oval(59,36,4,6,ink);shape('M38 44L48 40 58 44 48 51Z','#ffac2e')
+box(18,52,60,10,5,'#ed3854');box(57,54,10,21,4,'#db2849')
+}
+if(v===4){
+shape('M48 87 Q1 83 25 29 L34 40 Q52 25 44 5 Q72 16 67 39 L77 29 Q97 81 48 87Z','#da3542')
+shape('M48 80 Q14 77 31 46 L39 51 54 23 61 52 72 46 Q80 77 48 80Z','#ff9326')
+oval(48,63,18,15,'#ffe585');oval(40,57,4,6,ink);oval(57,57,4,6,ink)
+}
+if(v===5){
+shape('M48 6 L80 42 48 83 16 42Z','#6845ae')
+shape('M48 11 L74 41 48 73 22 41Z','#b280ee');shape('M48 11L48 42 22 41Z','#f0dcff')
+shape('M48 23L53 37 67 42 53 46 48 61 43 46 29 42 43 37Z',white)
+}
+}
+function draw(){
+for(let i=0;i<99;i++){c.save();c.translate(i%11*96,Math.floor(i/11)*96);tile(b[i],i);c.restore()}
+let n=b.subarray(0,99).filter(x=>x===5).length
+$('traps').textContent='Sealed '+n+' / '+(n+b.subarray(0,99).filter(x=>x===4).length)
+$('timer').textContent='Embers move in '+b[99]
+$('moves').textContent='Turns '+route.length
+$('cover').hidden=!status
+$('title').textContent=status===3?'Caught by an ember!':index===levels.length-1?'All floes cleared!':'Floe cleared!'
+$('go').textContent=status===3?'Try again':index===levels.length-1?'Play again':'Next floe →'
+}
+function start(i){
+index=i; $('stage').value=i;b.set(Array.from(levels[i].grid,Number));historyList=[];route='';status=0
+$('notice').textContent=i===0?'You’re the penguin. Move up, then push the ice left to seal the ember against the rocks.':'Block all four sides of each ember with ice or rocks. A whole row of ice can slide together.'
+draw()
+}
+function move(d){
+if(status)return
+let before=b.slice(),r=Number(e.step(ptr,101,BigInt(d)))
+if(!r){$('notice').textContent='Blocked. A row needs empty snow at the far end to move.';return}
+historyList.push(before);route+=d;status=r===1?0:r
+$('notice').textContent=status===3?'Undo to try another move.':status?'Every ember has turned to crystal.':b[99]===1?'Embers move after your next turn. Keep your distance!':'Trap the flames on all four sides. Purple crystals stay locked in place.'
+draw()
+}
+function undo(){if(historyList.length){b.set(historyList.pop());route=route.slice(0,-1);status=0;$('notice').textContent='Turn undone.';draw()}}
+function hint(){let s=levels[index].solution,k=0;while(k<route.length&&s[k]===route[k])k++
+$('notice').textContent=status===2?'Solved!':k<route.length?'Undo '+(route.length-k)+' turn(s) to rejoin the guide, or keep exploring.':'Suggested move: '+['Up ↑','Right →','Down ↓','Left ←','Wait'][s[k]]}
+levels.forEach((_,i)=>$('stage').add(new Option((i+1)+' · '+names[i],i)))
+$('stage').onchange=()=>start(+$('stage').value)
+$('go').onclick=()=>start(status===3?index:(index+1)%levels.length)
+$('undo').onclick=undo;$('reset').onclick=()=>start(index);$('wait').onclick=()=>move(4);$('hint').onclick=hint
+document.querySelectorAll('#touch button').forEach((el,i)=>el.onclick=()=>move([3,0,2,1][i]))
+document.addEventListener('keydown',ev=>{
+if(ev.metaKey||ev.ctrlKey||ev.altKey)return
+let key=ev.key.toLowerCase(),d=['arrowup','arrowright','arrowdown','arrowleft',' '].indexOf(key)
+if(ev.target===$('stage')&&d>=0)return
+if(key.length===1&&'wdsa'.includes(key))d='wdsa'.indexOf(key)
+if(d>=0){ev.preventDefault();move(d)}
+if(key==='z')undo();if(key==='r')start(index);if(key==='h')hint()
+if(key==='enter'&&status){ev.preventDefault();$('go').click()}
+})
+$('stage').addEventListener('change',()=>$('stage').blur())
+start(0)
+</script></html>
