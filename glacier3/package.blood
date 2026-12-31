@@ -1,0 +1,5 @@
+Package {
+    name: "glacier3"
+    version: "0.1.0"
+    entry: "glacier3.main"
+}
