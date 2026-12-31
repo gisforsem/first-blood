@@ -1,0 +1,75 @@
+namespace glacier2
+
+fn num(x: f64) -> str {
+    let s = ""
+    std.text.push_f64(mut s,x,5)
+    s
+}
+fn loss(start: f64, current: f64) -> f64 {
+    100.0*(start-current)/start
+}
+fn retreat(start: f64, current: f64) -> f64 {
+    start-current
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let input = std.sys.Fs.read_text("measurements.csv")?
+    let lines = input.trim().lines()
+    if lines.len() != 49 { return 1 }
+    let published = std.sys.Fs.read_text("published.csv")?
+    let pubs = published.trim().lines()
+    if pubs.len() != 13 { return 1 }
+    let years = ["1966","1998","2005","2015"]
+    let table = "glacier,year,hectares,area_loss_percent,retreat_m,offset1_m,offset2_m,station_m,terrain_m,polygon_ha,lia_ha\n"
+    let menu = "Glacier2   /   Montana   /   1966 to 2015\n"
+    for i in 0..12 {
+        let first = lines[i*4+1].split(",")
+        if first.len() < 9 { return 1 }
+        let source = pubs[i+1].split(",")
+        if source.len() != 6 || source[0] != first[0] { return 1 }
+        let base = std.num.parse_f64(source[2])?*1000000.0
+        let lia = std.num.parse_f64(source[1])?*100.0
+        if base <= 0.0 { return 1 }
+        menu.push("${i+1}. ${first[0]}\n")
+        for j in 0..4 {
+            let f = lines[i*4+j+1].split(",")
+            if f.len() < 9 || f[0] != first[0] || f[1] != years[j] { return 1 }
+            let poly = std.num.parse_f64(f[2])?/10000.0
+            let area = std.num.parse_f64(source[j+2])?*1000000.0
+            if area <= 0.0 { return 1 }
+            table.push("${f[0]},${f[1]},${num(area/10000.0)},${num(loss(base,area))}")
+            for h in 3..6 {
+                let shift = retreat(std.num.parse_f64(first[h])?,std.num.parse_f64(f[h])?)
+                table.push(",${num(shift)}")
+            }
+            table.push(",${f[3]},${f[8]},${num(poly)},${num(lia)}\n")
+        }
+    }
+    std.sys.Fs.write_atomic("results.csv",table)?
+    if std.os.args().contains("--table") { return 0 }
+    menu.push("Choose 1 to 12 or all: ")
+    std.sys.Stdio.write_out(menu)?
+    let buf = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut buf)?
+    let pick = std.text.trim(std.text.from_utf8_lossy(buf))
+    if pick != "all" {
+        let v = std.num.parse_u64(pick) catch { _ => 0 }
+        if v < 1 || v > 12 { std.sys.Stdio.eprintln("Use 1 to 12 or all."); return 2 }
+    }
+    std.sys.Stdio.write_out("Encoding in films/. Setup and batch rendering can take several minutes.\n")?
+    let cmd = std.sys.command("bash")
+    cmd.args.push("start.sh")
+    cmd.args.push(pick)
+    let r = std.sys.run_bytes(cmd,8000000)?
+    std.sys.Stdio.write_out(r.stdout)?
+    std.sys.Stdio.write_out(r.stderr)?
+    if r.status == (std.sys.Exit.Code { code: 0 }) { 0 } else { 1 }
+}
+test "area loss and expansion retain signs" {
+    assert loss(200.0,150.0) == 25.0
+    assert loss(200.0,250.0) == -25.0
+}
+test "movement toward origin is positive" {
+    assert retreat(450.0,120.0) == 330.0
+    assert retreat(150.0,170.0) == -20.0
+}
