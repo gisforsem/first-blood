@@ -1,0 +1,85 @@
+namespace glacier
+
+// A seasonal bulk budget for a synthetic valley glacier. Volumes are in
+// cubic metres water equivalent. Annual reference area is held through each year.
+fn width() -> f64 { 96.0 }
+fn initial() -> f64 { 360.0*width()*12.0 }
+fn length(v: f64) -> f64 {
+    360.0*std.f64.exp(std.f64.ln(v/initial())*(2.0/3.0))
+}
+fn ramp(t: f64) -> f64 {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    t*t*(3.0-2.0*t)
+}
+fn deficit(year: u64) -> f64 {
+    let stage = year/3
+    if stage == 1 || stage == 3 {
+        // Prescribed diminishing excess melt as the low tongue disappears.
+        return 1.65-0.50*(year%3).to_f64()
+    }
+    0.0
+}
+fn budget(v: f64,year: u64,phase: f64) -> f64 {
+    let gain = 1.10*ramp(phase/0.55)
+    let loss = (1.10+deficit(year))*ramp((phase-0.55)/0.45)
+    v+length(v)*width()*(gain-loss)
+}
+
+fn row(mut s: str,value: f64) {
+    s.push(",")
+    std.text.push_f64(mut s,value,6)
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let csv = "frame,year,phase,volume_we,length,annual_net,snow,runoff,ela,flow,ridge1,ridge2,ridge3,front1,front2,front3\n"
+    let v = initial()
+    let fronts = Vec.filled<f64>(3,0.0)
+    let ridges = Vec.filled<f64>(3,0.0)
+    let flow = 0.0
+    for y in 0..15 {
+        let stage = y/3
+        if y%6 == 0 { fronts[stage/2] = length(v) }
+        for k in 0..96 {
+            let phase = k.to_f64()/96.0
+            let snow = ramp(phase/0.55)-ramp((phase-0.55)/0.45)
+            let summer = if phase > 0.55 { std.f64.sin(3.14159265359*(phase-0.55)/0.45) } else { 0.0 }
+            let total = budget(v,y,phase)
+            // Short-term volume changes mostly change thickness. Lag the toe.
+            let toe = length(v)+(length(budget(v,y,1.0))-length(v))*ramp((phase-0.45)/0.55)
+            let speed = (20.0+summer*9.0)*std.f64.sqrt(toe/360.0)
+            flow += speed/96.0
+            if stage%2 == 0 {
+                let j = stage/2
+                ridges[j] += (0.45+summer*1.92)/288.0
+            }
+            let frame = y*96+k
+            csv.push("$frame")
+            row(mut csv,y.to_f64()+1.0)
+            row(mut csv,phase)
+            row(mut csv,total)
+            row(mut csv,toe)
+            row(mut csv,-deficit(y))
+            row(mut csv,snow)
+            row(mut csv,summer)
+            row(mut csv,0.43+0.055*((stage+1)/2).to_f64())
+            row(mut csv,flow)
+            for r in ridges { row(mut csv,r) }
+            for l in fronts { row(mut csv,l) }
+            csv.push("\n")
+        }
+        v = budget(v,y,1.0)
+    }
+    std.sys.Fs.write_atomic("glacier.csv",csv)?
+    std.sys.Stdio.write_out("Wrote glacier.csv. Run python3 render.py to encode the film.\n")?
+}
+
+test "winter gain, two retreats, three balanced intervals" {
+    let v = initial()
+    for y in 0..15 {
+        assert budget(v,y,0.55) > v
+        let next = budget(v,y,1.0)
+        if (y/3)%2 == 0 { assert next == v } else { assert next < v }
+        v = next
+    }
+}
